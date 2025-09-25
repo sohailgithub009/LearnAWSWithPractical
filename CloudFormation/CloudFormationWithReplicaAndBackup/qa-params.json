@@ -1,0 +1,66 @@
+[
+  {
+    "ParameterKey": "EnvironmentName",
+    "ParameterValue": "qa"
+  },
+  {
+    "ParameterKey": "KeyName",
+    "ParameterValue": "sohailmac-qa"
+  },
+  {
+    "ParameterKey": "DBMasterUsername",
+    "ParameterValue": "postgres"
+  },
+  {
+    "ParameterKey": "DBMasterPassword",
+    "ParameterValue": "QaPassw0rd!"
+  },
+  {
+    "ParameterKey": "BastionInstanceType",
+    "ParameterValue": "t3.small"
+  },
+  {
+    "ParameterKey": "AllowedSSH",
+    "ParameterValue": "203.0.113.0/24"
+  },
+  {
+    "ParameterKey": "DBInstanceClass",
+    "ParameterValue": "db.t4g.large"
+  },
+  {
+    "ParameterKey": "DBAllocatedStorage",
+    "ParameterValue": "100"
+  },
+  {
+    "ParameterKey": "AuroraEngineVersion",
+    "ParameterValue": "15.4"
+  },
+  {
+    "ParameterKey": "AuroraInstanceClass",
+    "ParameterValue": "db.r6g.xlarge"
+  },
+  {
+    "ParameterKey": "BackupRetentionDays",
+    "ParameterValue": "14"
+  },
+  {
+    "ParameterKey": "DeletionProtection",
+    "ParameterValue": "true"
+  },
+  {
+    "ParameterKey": "BackupVaultName",
+    "ParameterValue": "qa-backup-vault"
+  },
+  {
+    "ParameterKey": "BackupPlanScheduleCron",
+    "ParameterValue": "cron(0 6 * * ? *)"
+  },
+  {
+    "ParameterKey": "BackupTransitionToColdDays",
+    "ParameterValue": "30"
+  },
+  {
+    "ParameterKey": "BackupDeleteAfterDays",
+    "ParameterValue": "180"
+  }
+]

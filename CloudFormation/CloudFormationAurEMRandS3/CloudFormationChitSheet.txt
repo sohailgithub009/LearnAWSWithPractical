@@ -1,0 +1,184 @@
+export AWS_REGION=us-east-2
+STACK=dev-minimal
+
+1.
+Create a new key pair (CLI)
+
+KEY=sohailmac-dev
+REGION=us-east-2
+
+aws ec2 create-key-pair --key-name "$KEY" --key-type rsa --key-format pem --region "$REGION" \
+  --query 'KeyMaterial' --output text > ~/.ssh/${KEY}.pem
+
+
+chmod 400 ~/.ssh/${KEY}.pem
+
+2.
+aws cloudformation deploy \
+  --region "$AWS_REGION" \
+  --stack-name "$STACK" \
+  --template-file dev-minimal-emr-aurora.yml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides $(jq -r '.[] | "\(.ParameterKey)=\(.ParameterValue)"' dev-params-min.json)
+
+
+3. Check status
+aws cloudformation describe-stacks --stack-name dev-minimal \
+  --query 'Stacks[0].StackStatus'
+
+aws cloudformation describe-stack-events --region us-east-2 --stack-name dev-minimal \
+  --query 'StackEvents[0:20].[Timestamp,LogicalResourceId,ResourceType,ResourceStatus,ResourceStatusReason]' \
+  --output table
+
+aws cloudformation describe-stack-events --region us-east-2 --stack-name dev-minimal \
+  --query 'StackEvents[?ResourceStatus==`CREATE_FAILED` || ResourceStatus==`ROLLBACK_IN_PROGRESS` || ResourceStatus==`ROLLBACK_COMPLETE`].[Timestamp,LogicalResourceId,ResourceType,ResourceStatusReason]' \
+  --output table
+
+aws cloudformation describe-stacks --region us-east-2 --stack-name dev-minimal \
+  --query 'Stacks[0].[StackStatus,StackStatusReason]' --output table
+
+4. In case of error, delete or redeploy the Stack
+
+--Delete the stack
+export AWS_REGION=us-east-2
+STACK=dev-minimal
+
+aws cloudformation delete-stack --region "$AWS_REGION" --stack-name "$STACK"
+aws cloudformation wait stack-delete-complete --region "$AWS_REGION" --stack-name "$STACK"
+
+--Check status
+aws cloudformation describe-stack-events --region us-east-2 --stack-name dev-minimal \
+  --query 'StackEvents[0:20].[Timestamp,LogicalResourceId,ResourceType,ResourceStatus,ResourceStatusReason]' \
+  --output table
+
+OR
+
+aws cloudformation describe-stacks --stack-name dev-minimal \
+  --query 'Stacks[0].StackStatus'
+
+5 Re deploy #2
+
+
+
+aws cloudformation create-stack \
+  --stack-name learn-cf-stack \
+  --template-body file://Users/sohailmac/Documents/learnerAWSCloudformation/learnCF.yml \
+  --parameters   file://Users/sohailmac/Documents/learnerAWSCloudformation/dev-params.json \
+  --capabilities CAPABILITY_NAMED_IAM
+
+1. Validate the template file
+aws cloudformation validate-template \
+  --template-body file:///Users/sohailmac/Documents/learnerAWSCloudformation/learnCF.yml
+
+2. Deploy the file
+aws cloudformation create-stack --stack-name learn-cf-stack --template-body file:///Users/sohailmac/Documents/learnerAWSCloudformation/learnCF.yml --parameters file:///Users/sohailmac/Documents/learnerAWSCloudformation/dev-params.json
+
+
+3. Output after running the above
+{
+    "StackId": "arn:aws:cloudformation:us-east-2:415177010841:stack/learn-cf-stack/1f2e5440-81e1-11f0-a22e-060fd7075e6d"
+}
+
+
+--For EC2, configure Key Pair value for SSH
+1) Confirm region + existing key pairs
+aws configure get region
+aws ec2 describe-key-pairs --query 'KeyPairs[].KeyName' --region us-east-2
+
+OR 
+2) Create or import a key pair (pick one)
+
+Create a new key pair (CLI)
+
+KEY=sohailmac-dev
+REGION=us-east-2
+
+aws ec2 create-key-pair --key-name "$KEY" --key-type rsa --key-format pem --region "$REGION" \
+  --query 'KeyMaterial' --output text > ~/.ssh/${KEY}.pem
+
+
+chmod 400 ~/.ssh/${KEY}.pem
+
+
+3) Update your params file with the real name
+
+dev-params.json → set:
+
+{ "ParameterKey": "KeyName", "ParameterValue": "sohailmac-dev" }
+
+
+
+--If pre existing broken stack
+4) Delete the failed stack (if it’s in ROLLBACK_COMPLETE) and re-create
+
+aws cloudformation describe-stacks --stack-name learn-cf-stack \
+  --query 'Stacks[0].StackStatus'
+
+# if ROLLBACK_COMPLETE:
+aws cloudformation delete-stack --stack-name learn-cf-stack --region us-east-2
+
+
+5. Deploy the file again after failed stack is cleared
+aws cloudformation create-stack --stack-name learn-cf-stack --template-body file:///Users/sohailmac/Documents/learnerAWSCloudformation/learnCF.yml --parameters file:///Users/sohailmac/Documents/learnerAWSCloudformation/dev-params.json
+
+OUTPUT:
+
+{
+    "StackId": "arn:aws:cloudformation:us-east-2:415177010841:stack/learn-cf-stack/858119d0-81f0-11f0-a2fd-02e76a5adfe9"
+}
+
+
+
+
+
+1) Delete the stack
+REGION=$(aws configure get region)   
+STACK=learn-cf-stack
+
+aws cloudformation delete-stack \
+  --stack-name "$STACK" \
+  --region "$REGION"
+
+aws cloudformation wait stack-delete-complete \
+  --stack-name "$STACK" \
+  --region "$REGION"
+
+
+
+2) (Optional) Remove the RDS snapshot that CFN created
+
+# find snapshots created for this DB/stack
+aws rds describe-db-snapshots \
+  --snapshot-type manual \
+  --region "$REGION" \
+  --query "DBSnapshots[?contains(DBSnapshotIdentifier, \`$STACK\`) || contains(DBInstanceIdentifier, \`dev\`)].DBSnapshotIdentifier"
+
+[
+    "learn-cf-stack-snapshot-rdsinstance-zekspqjaywat"
+]
+
+# then delete (replace with the actual identifier returned)
+aws rds delete-db-snapshot \
+  --db-snapshot-identifier learn-cf-stack-snapshot-rdsinstance-zekspqjaywat \
+  --region "$REGION"
+
+
+3) (Optional) Delete the EC2 key pair you created for this project
+aws ec2 delete-key-pair --key-name sohailmac-dev --region "$REGION"
+rm -f ~/.ssh/sohailmac-dev.pem
+
+
+4) If deletion FAILS
+aws s3 rm s3://<bucket-name> --recursive --region "$REGION"
+
+
+Bucket not empty (if your template had S3):
+aws s3 rm s3://cf-templates-whzxoj5jj1uh0-us-east-2 --recursive --region "$REGION"
+
+DONE
+
+See the exact error:
+aws cloudformation describe-stack-events \
+  --stack-name "$STACK" --region "$REGION" \
+  --query "reverse(StackEvents[?ResourceStatus=='DELETE_FAILED'].[Timestamp,LogicalResourceId,ResourceStatusReason])"
+

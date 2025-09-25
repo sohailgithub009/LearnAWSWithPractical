@@ -1,0 +1,329 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  VPC + Aurora PostgreSQL cluster (writer+reader across 2 AZ) + Single-AZ RDS PostgreSQL
+  with cross-AZ read replica, all in the account/region you deploy to (tested for us-east-2).
+  Includes AWS Backup policy-based backups via tag selection (Backup=true).
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Description: Short env name, e.g., dev, qa, prod
+  KeyName:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: Existing EC2 KeyPair name for bastion
+  BastionInstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues: [t3.micro, t3.small, t3.medium]
+  AllowedSSH:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: CIDR allowed for SSH (tighten for prod)
+  # Postgres (shared) settings
+  DBMasterUsername:
+    Type: String
+    Default: postgres
+    MinLength: 1
+  DBMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+  # RDS PostgreSQL (non-Aurora) settings
+  DBInstanceClass:
+    Type: String
+    Default: db.t4g.medium
+  DBAllocatedStorage:
+    Type: Number
+    Default: 50
+  BackupRetentionDays:
+    Type: Number
+    Default: 7
+    MinValue: 0
+    MaxValue: 35
+  DeletionProtection:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true','false']
+  # Aurora PostgreSQL settings
+  AuroraEngineVersion:
+    Type: String
+    Default: '15.4'  # engine version family, adjust as needed
+  AuroraInstanceClass:
+    Type: String
+    Default: db.r6g.large
+  # AWS Backup settings
+  BackupVaultName:
+    Type: String
+    Default: !Sub '${EnvironmentName}-backup-vault'
+  BackupPlanScheduleCron:
+    Type: String
+    Default: 'cron(0 7 * * ? *)'  # daily 07:00 UTC
+  BackupTransitionToColdDays:
+    Type: Number
+    Default: 30
+  BackupDeleteAfterDays:
+    Type: Number
+    Default: 120
+
+Mappings:
+  Defaults:
+    VPC:   { Cidr: '10.20.0.0/16' }
+    Pub1:  { Cidr: '10.20.0.0/24' }
+    Priv1: { Cidr: '10.20.1.0/24' }
+    Priv2: { Cidr: '10.20.2.0/24' }
+
+Resources:
+  # Networking
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !FindInMap [Defaults, VPC, Cidr]
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-vpc' }]
+
+  IGW:
+    Type: AWS::EC2::InternetGateway
+
+  AttachIGW:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref IGW
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !FindInMap [Defaults, Pub1, Cidr]
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-public-az1' }]
+
+  PrivateSubnet1:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !FindInMap [Defaults, Priv1, Cidr]
+      MapPublicIpOnLaunch: false
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-private-az1' }]
+
+  PrivateSubnet2:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !FindInMap [Defaults, Priv2, Cidr]
+      MapPublicIpOnLaunch: false
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-private-az2' }]
+
+  PublicRT:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: AttachIGW
+    Properties:
+      RouteTableId: !Ref PublicRT
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref IGW
+
+  AssocPublic:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRT
+
+  # Security groups
+  SGBastion:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: SSH to bastion
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: !Ref AllowedSSH
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-bastion-sg' }]
+
+  SGRDSPostgres:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow Postgres from bastion
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref SGBastion
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-rds-pg-sg' }]
+
+  # Bastion host (optional helper)
+  BastionHost:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId  # defined via SSM param below
+      InstanceType: !Ref BastionInstanceType
+      KeyName: !Ref KeyName
+      NetworkInterfaces:
+        - DeviceIndex: 0
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref PublicSubnet
+          GroupSet: [!Ref SGBastion]
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-bastion' }]
+
+  AmiId:
+    Type: 'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>'
+    Properties:
+      Name: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64
+
+  # Subnet group for RDS/Aurora
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private subnets for RDS
+      SubnetIds: [!Ref PrivateSubnet1, !Ref PrivateSubnet2]
+      Tags: [{ Key: Name, Value: !Sub '${EnvironmentName}-dbsubnets' }]
+
+  # ---------------- RDS PostgreSQL (non-Aurora) + Read Replica ----------------
+  RDSPostgresPrimary:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub '${EnvironmentName}-pg'
+      Engine: postgres
+      EngineVersion: '15.6'
+      MasterUsername: !Ref DBMasterUsername
+      MasterUserPassword: !Ref DBMasterPassword
+      AllocatedStorage: !Ref DBAllocatedStorage
+      StorageType: gp3
+      DBInstanceClass: !Ref DBInstanceClass
+      VPCSecurityGroups: [!Ref SGRDSPostgres]
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      PubliclyAccessible: false
+      BackupRetentionPeriod: !Ref BackupRetentionDays
+      DeletionProtection: !Equals [!Ref DeletionProtection, 'true']
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentName}-pg'
+        - Key: Backup
+          Value: 'true'
+
+  RDSPostgresReplica:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      SourceDBInstanceIdentifier: !Ref RDSPostgresPrimary
+      DBInstanceClass: !Ref DBInstanceClass
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      VPCSecurityGroups: [!Ref SGRDSPostgres]
+      PubliclyAccessible: false
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentName}-pg-replica'
+        - Key: Backup
+          Value: 'true'
+
+  # ---------------- Aurora PostgreSQL Cluster (writer + reader) ----------------
+  AuroraCluster:
+    Type: AWS::RDS::DBCluster
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      Engine: aurora-postgresql
+      EngineVersion: !Ref AuroraEngineVersion
+      DatabaseName: appdb
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      VpcSecurityGroupIds: [!Ref SGRDSPostgres]
+      MasterUsername: !Ref DBMasterUsername
+      MasterUserPassword: !Ref DBMasterPassword
+      BackupRetentionPeriod: !Ref BackupRetentionDays
+      DeletionProtection: !Equals [!Ref DeletionProtection, 'true']
+      StorageEncrypted: true
+      Tags:
+        - Key: Name
+          Value: !Sub '${EnvironmentName}-aurora'
+        - Key: Backup
+          Value: 'true'
+
+  AuroraWriter:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBClusterIdentifier: !Ref AuroraCluster
+      DBInstanceClass: !Ref AuroraInstanceClass
+      Engine: aurora-postgresql
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags: [{ Key: Role, Value: writer }]
+
+  AuroraReader:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBClusterIdentifier: !Ref AuroraCluster
+      DBInstanceClass: !Ref AuroraInstanceClass
+      Engine: aurora-postgresql
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags: [{ Key: Role, Value: reader }]
+
+  # ---------------- AWS Backup (policy-based using tag selection) --------------
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Properties:
+      BackupVaultName: !Ref BackupVaultName
+
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: backup.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+      RoleName: !Sub '${EnvironmentName}-backup-role'
+
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: !Sub '${EnvironmentName}-backup-plan'
+        Rules:
+          - RuleName: daily
+            TargetBackupVault: !Ref BackupVault
+            ScheduleExpression: !Ref BackupPlanScheduleCron
+            Lifecycle:
+              MoveToColdStorageAfterDays: !Ref BackupTransitionToColdDays
+              DeleteAfterDays: !Ref BackupDeleteAfterDays
+
+  BackupSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: tag-selection
+        IamRoleArn: !GetAtt BackupRole.Arn
+        ListOfTags:
+          - ConditionType: STRINGEQUALS
+            ConditionKey: Backup
+            ConditionValue: 'true'
+
+Outputs:
+  VPCId:
+    Value: !Ref VPC
+  BastionPublicIp:
+    Value: !GetAtt BastionHost.PublicIp
+  RDSPrimaryEndpoint:
+    Value: !GetAtt RDSPostgresPrimary.Endpoint.Address
+  RDSReplicaEndpoint:
+    Value: !GetAtt RDSPostgresReplica.Endpoint.Address
+  AuroraWriterEndpoint:
+    Value: !GetAtt AuroraCluster.Endpoint.Address
+  AuroraReaderEndpoint:
+    Value: !GetAtt AuroraCluster.ReadEndpoint.Address

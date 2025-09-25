@@ -1,0 +1,28 @@
+How to deploy (per environment)
+
+Requires: AWS CLI configured; your KeyPair exists in the target region; and you’re OK deploying to us-east-2.
+
+# Pick an env: dev | qa | prod
+chmod +x commands.sh teardown.sh
+./commands.sh dev         # deploy dev to us-east-2
+./commands.sh qa          # deploy qa
+./commands.sh prod        # deploy prod
+
+# To use another region (still two AZs): 
+AWS_REGION=us-east-2 ./commands.sh dev
+
+
+The script uses the matching params file at params/<env>-params.json and runs:
+
+aws cloudformation deploy \
+  --stack-name "hpc-rds-aurora-<env>" \
+  --template-file rds-postgres-aurora.yml \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides $(jq -r '.[] | "\(.ParameterKey)=\(.ParameterValue)"' params/<env>-params.json)
+
+
+Outputs you’ll get
+
+RDSPrimaryEndpoint, RDSReplicaEndpoint
+AuroraWriterEndpoint, AuroraReaderEndpoint
+BastionPublicIp, VPCId

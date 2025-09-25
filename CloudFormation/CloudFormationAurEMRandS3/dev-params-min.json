@@ -1,0 +1,54 @@
+[
+  {
+    "ParameterKey": "EnvironmentName",
+    "ParameterValue": "dev"
+  },
+  {
+    "ParameterKey": "KeyName",
+    "ParameterValue": "sohailmac-dev"
+  },
+  {
+    "ParameterKey": "AllowedSSH",
+    "ParameterValue": "0.0.0.0/0"
+  },
+  {
+    "ParameterKey": "DBMasterUsername",
+    "ParameterValue": "postgres"
+  },
+  {
+    "ParameterKey": "DBMasterPassword",
+    "ParameterValue": "Postgres001"
+  },
+  {
+    "ParameterKey": "AuroraEngineVersion",
+    "ParameterValue": "15.4"
+  },
+  {
+    "ParameterKey": "AuroraInstanceClass",
+    "ParameterValue": "db.t4g.medium"
+  },
+  {
+    "ParameterKey": "VpcCidr",
+    "ParameterValue": "10.31.0.0/16"
+  },
+  {
+    "ParameterKey": "PublicSubnetCidr",
+    "ParameterValue": "10.31.0.0/24"
+  },
+  {
+    "ParameterKey": "PrivateSubnet1Cidr",
+    "ParameterValue": "10.31.1.0/24"
+  },
+  {
+    "ParameterKey": "PrivateSubnet2Cidr",
+    "ParameterValue": "10.31.2.0/24"
+  },
+  {
+    "ParameterKey": "S3BucketName",
+    "ParameterValue": "dev-ingest-cfn-yml-20250924-001"
+  },
+  {
+    "ParameterKey": "EMRReleaseLabel",
+    "ParameterValue": "emr-7.0.0"
+  }
+]

@@ -1,0 +1,38 @@
+[
+    {
+        "ParameterKey": "EnvironmentName",
+        "ParameterValue": "dev"
+    },
+    {
+        "ParameterKey": "KeyName",
+        "ParameterValue": "sohailmac-dev"
+    },
+    {
+        "ParameterKey": "DBPassword",
+        "ParameterValue": "DevPassw0rd!"
+    },
+    {
+        "ParameterKey": "AmiId",
+        "ParameterValue": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.1-x86_64"
+    },
+    {
+        "ParameterKey": "InstanceType",
+        "ParameterValue": "t3.micro"
+    },
+    {
+        "ParameterKey": "DBInstanceClass",
+        "ParameterValue": "db.t3.micro"
+    },
+    {
+        "ParameterKey": "MultiAZ",
+        "ParameterValue": "false"
+    },
+    {
+        "ParameterKey": "BackupRetentionDays",
+        "ParameterValue": "1"
+    },
+    {
+        "ParameterKey": "AllowedSSH",
+        "ParameterValue": "0.0.0.0/0"
+    }
+]
